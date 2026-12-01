@@ -1,6 +1,5 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs             #-}
-{-# LANGUAGE LambdaCase        #-}
 {-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE RankNTypes        #-}
 {-# LANGUAGE Trustworthy       #-}
@@ -329,7 +328,7 @@ getVars :: [Expr] -> [VarDescr]
 getVars = nubBy' (compare `on` varName) . concatMap getVars'
   where
     getVars' :: Expr -> [VarDescr]
-    getVars' = \case
+    getVars' e0 = case e0 of
       ConstB _             -> []
       ConstI _ _           -> []
       ConstR _             -> []
@@ -370,15 +369,18 @@ kInduction' startK maxK s as ps = (fromMaybe (Output P.Unknown ["proof by k-indu
                     ++ [evalAt (_n_plus i) m | m <- toCheck, i <- [0 .. k]]
           stepInv = [evalAt (_n_plus $ k + 1) m | m <- toCheck]
 
-      entailment Base (modelInit ++ base) baseInv >>= \case
+      baseRes <- entailment Base (modelInit ++ base) baseInv
+      case baseRes of
         Sat     -> invalid $ "base case failed for " ++ proofKind k
         Unknown -> unknown
         Unsat   ->
           if not inductive then valid ("proved without induction")
-          else entailment Step step stepInv >>= \case
-            Sat     -> unknown
-            Unknown -> unknown
-            Unsat   -> valid $ "proved with " ++ proofKind k
+          else do
+            stepRes <- entailment Step step stepInv
+            case stepRes of
+              Sat     -> unknown
+              Unknown -> unknown
+              Unsat   -> valid $ "proved with " ++ proofKind k
 
 onlySat' :: SmtFormat b => ProofState b -> [PropId] -> [PropId] -> IO Output
 onlySat' s as ps = (fromJust . fst) <$> runPS (script <* stopSolvers) s
@@ -391,10 +393,12 @@ onlySat' s as ps = (fromJust . fst) <$> runPS (script <* stopSolvers) s
 
       if inductive
         then unknown' "proposition requires induction to prove."
-        else entailment Base (modelInit ++ base) (map (Op1 Bool Not) baseInv) >>= \case
-          Unsat   -> invalid "prop not satisfiable"
-          Unknown -> unknown' "failed to find a satisfying model"
-          Sat     -> sat "prop is satisfiable"
+        else do
+          baseRes <- entailment Base (modelInit ++ base) (map (Op1 Bool Not) baseInv)
+          case baseRes of
+            Unsat   -> invalid "prop not satisfiable"
+            Unknown -> unknown' "failed to find a satisfying model"
+            Sat     -> sat "prop is satisfiable"
 
 onlyValidity' :: SmtFormat b => ProofState b -> [PropId] -> [PropId] -> IO Output
 onlyValidity' s as ps = (fromJust . fst) <$> runPS (script <* stopSolvers) s
@@ -407,10 +411,12 @@ onlyValidity' s as ps = (fromJust . fst) <$> runPS (script <* stopSolvers) s
 
       if inductive
         then unknown' "proposition requires induction to prove."
-        else entailment Base (modelInit ++ base) baseInv >>= \case
-          Unsat   -> valid "proof by SMT solver"
-          Unknown -> unknown
-          Sat     -> invalid "SMT solver found a counter-example."
+        else do
+          baseRes <- entailment Base (modelInit ++ base) baseInv
+          case baseRes of
+            Unsat   -> valid "proof by SMT solver"
+            Unknown -> unknown
+            Sat     -> invalid "SMT solver found a counter-example."
 
 selectProps :: [PropId] -> Map PropId ([Expr], Expr) -> ([Expr], [Expr])
 selectProps propIds properties =
